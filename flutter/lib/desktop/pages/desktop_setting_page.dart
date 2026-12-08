@@ -684,6 +684,8 @@ class _GeneralState extends State<_General> {
       'Show monitor switch button on the main toolbar',
       kOptionAllowMonitorSwitchMainToolbar,
       isServer: false,
+      optGetter: mainGetMonitorSwitchMainToolbarSync,
+      optSetter: (_, value) => mainSetMonitorSwitchMainToolbar(value),
       update: (enabled) async {
         if (!enabled) {
           await mainSetLocalBoolOption(
@@ -706,7 +708,7 @@ class _GeneralState extends State<_General> {
         }
       },
     ));
-    if (mainGetLocalBoolOptionSync(kOptionAllowMonitorSwitchMainToolbar)) {
+    if (mainGetMonitorSwitchMainToolbarSync()) {
       children.add(KeyedSubtree(
         key: _minToolbarOptionKey,
         child: _OptionCheckBox(

@@ -1669,6 +1669,18 @@ bool mainGetLocalBoolOptionSync(String key) {
   return option2bool(key, bind.mainGetLocalOption(key: key));
 }
 
+// On unless turned off: stored as an explicit 'Y' / 'N', so an empty value means
+// the user never changed it.
+bool mainGetMonitorSwitchMainToolbarSync() {
+  return bind.mainGetLocalOption(key: kOptionAllowMonitorSwitchMainToolbar) !=
+      'N';
+}
+
+Future<void> mainSetMonitorSwitchMainToolbar(bool value) async {
+  await bind.mainSetLocalOption(
+      key: kOptionAllowMonitorSwitchMainToolbar, value: value ? 'Y' : 'N');
+}
+
 bool mainGetPeerBoolOptionSync(String id, String key) {
   return option2bool(key, bind.mainGetPeerOptionSync(id: id, key: key));
 }
