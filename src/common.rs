@@ -2515,7 +2515,12 @@ pub fn rustdesk_interval(i: Interval) -> ThrottledInterval {
     ThrottledInterval::new(i)
 }
 
+fn load_builtin_app_name() {
+    *config::APP_NAME.write().unwrap() = "HdmtiDesk".to_owned();
+}
+
 pub fn load_custom_client() {
+    load_builtin_app_name();
     #[cfg(debug_assertions)]
     if let Ok(data) = std::fs::read_to_string("./custom.txt") {
         read_custom_client(data.trim());
@@ -2614,6 +2619,7 @@ pub fn get_dst_align_rgba() -> usize {
 }
 
 pub fn read_custom_client(config: &str) {
+    load_builtin_app_name();
     let Ok(data) = decode64(config) else {
         log::error!("Failed to decode custom client config");
         return;
