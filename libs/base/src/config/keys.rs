@@ -200,6 +200,10 @@ pub const OPTION_KEEP_SCREEN_ON: &str = "keep-screen-on";
 // Server-side: keep host system awake during incoming sessions (Security setting)
 pub const OPTION_KEEP_AWAKE_DURING_INCOMING_SESSIONS: &str = "keep-awake-during-incoming-sessions";
 
+// Server-side, Windows: keep reconnecting peers signed in when `--server` restarts on a
+// console session change (user switch, sign-out). Security setting, on by default.
+pub const OPTION_ENABLE_KEEP_SESSION_ON_USER_SWITCH: &str = "enable-keep-session-on-user-switch";
+
 // Client-side: keep client system awake during outgoing sessions (General setting)
 pub const OPTION_KEEP_AWAKE_DURING_OUTGOING_SESSIONS: &str = "keep-awake-during-outgoing-sessions";
 
@@ -358,6 +362,7 @@ pub const KEYS_SETTINGS: &[&str] = &[
     OPTION_DISABLE_UDP,
     OPTION_ALLOW_INSECURE_TLS_FALLBACK,
     OPTION_KEEP_AWAKE_DURING_INCOMING_SESSIONS,
+    OPTION_ENABLE_KEEP_SESSION_ON_USER_SWITCH,
     OPTION_ALLOW_AUTO_UPDATE,
     OPTION_ALLOW_KCP_CC,
     OPTION_ALLOW_WEBRTC_CC,

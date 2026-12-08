@@ -809,7 +809,7 @@ class _RemoteToolbarState extends State<RemoteToolbar> {
       if ((privacyModeState.isEmpty ||
               allowDisplaySwitchInPrivacyMode(pi, privacyModeState.value)) &&
           pi.displaysCount.value > 1 &&
-          mainGetLocalBoolOptionSync(kOptionAllowMonitorSwitchMainToolbar)) {
+          mainGetMonitorSwitchMainToolbarSync()) {
         return _MainMonitorSwitchButton(id: widget.id, ffi: widget.ffi);
       } else {
         return const Offstage();
@@ -3773,7 +3773,7 @@ class _MinimizedMonitorSwitchButton extends StatelessWidget {
 
     return Obx(() {
       final label = cycle.label;
-      if (!mainGetLocalBoolOptionSync(kOptionAllowMonitorSwitchMainToolbar) ||
+      if (!mainGetMonitorSwitchMainToolbarSync() ||
           !mainGetLocalBoolOptionSync(kOptionAllowMonitorSwitchMinToolbar)) {
         return const Offstage();
       }

@@ -684,6 +684,8 @@ class _GeneralState extends State<_General> {
       'Show monitor switch button on the main toolbar',
       kOptionAllowMonitorSwitchMainToolbar,
       isServer: false,
+      optGetter: mainGetMonitorSwitchMainToolbarSync,
+      optSetter: (_, value) => mainSetMonitorSwitchMainToolbar(value),
       update: (enabled) async {
         if (!enabled) {
           await mainSetLocalBoolOption(
@@ -706,7 +708,7 @@ class _GeneralState extends State<_General> {
         }
       },
     ));
-    if (mainGetLocalBoolOptionSync(kOptionAllowMonitorSwitchMainToolbar)) {
+    if (mainGetMonitorSwitchMainToolbarSync()) {
       children.add(KeyedSubtree(
         key: _minToolbarOptionKey,
         child: _OptionCheckBox(
@@ -1472,6 +1474,13 @@ class _SafetyState extends State<_Safety> with AutomaticKeepAliveClientMixin {
       _OptionCheckBox(context, 'keep-awake-during-incoming-sessions-label',
           kOptionKeepAwakeDuringIncomingSessions,
           reverse: false, enabled: enabled),
+      if (isWindows && bind.mainIsInstalled())
+        _OptionCheckBox(
+            context,
+            'Keep remote access when switching Windows users or signing out',
+            kOptionEnableKeepSessionOnUserSwitch,
+            reverse: false,
+            enabled: enabled),
       if (bind.mainIsInstalled())
         _OptionCheckBox(context, 'allow-only-conn-window-open-tip',
             'allow-only-conn-window-open',
