@@ -305,6 +305,40 @@ struct Session {
     tfa: bool,
 }
 
+#[cfg(windows)]
+pub(super) fn recent_sessions_for_carryover() -> Vec<super::session_carryover::CarriedSession> {
+    SESSIONS
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|(_, s)| s.last_recv_time.lock().unwrap().elapsed() < SESSION_TIMEOUT)
+        .map(|(k, s)| super::session_carryover::CarriedSession {
+            peer_id: k.peer_id.clone(),
+            name: k.name.clone(),
+            session_id: k.session_id,
+            password: s.random_password.clone(),
+            tfa: s.tfa,
+        })
+        .collect()
+}
+
+#[cfg(windows)]
+pub(super) fn restore_carried_sessions(sessions: Vec<super::session_carryover::CarriedSession>) {
+    let mut lock = SESSIONS.lock().unwrap();
+    for s in sessions {
+        let key = SessionKey {
+            peer_id: s.peer_id,
+            name: s.name,
+            session_id: s.session_id,
+        };
+        lock.entry(key).or_insert_with(|| Session {
+            last_recv_time: Arc::new(Mutex::new(Instant::now())),
+            random_password: s.password,
+            tfa: s.tfa,
+        });
+    }
+}
+
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 struct StartCmIpcPara {
     rx_to_cm: mpsc::UnboundedReceiver<ipc::Data>,
