@@ -2530,9 +2530,17 @@ fn load_builtin_server_settings() {
     }
 }
 
+fn load_builtin_default_options() {
+    config::DEFAULT_SETTINGS.write().unwrap().insert(
+        keys::OPTION_ALLOW_REMOTE_CONFIG_MODIFICATION.to_owned(),
+        "Y".to_owned(),
+    );
+}
+
 pub fn load_custom_client() {
     load_builtin_app_name();
     load_builtin_server_settings();
+    load_builtin_default_options();
     #[cfg(debug_assertions)]
     if let Ok(data) = std::fs::read_to_string("./custom.txt") {
         read_custom_client(data.trim());
@@ -2633,6 +2641,7 @@ pub fn get_dst_align_rgba() -> usize {
 pub fn read_custom_client(config: &str) {
     load_builtin_app_name();
     load_builtin_server_settings();
+    load_builtin_default_options();
     let Ok(data) = decode64(config) else {
         log::error!("Failed to decode custom client config");
         return;
