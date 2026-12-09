@@ -953,6 +953,16 @@ class FfiModel with ChangeNotifier {
       _restartReconnectDelayTimer?.cancel();
       _restartReconnectDelayTimer = null;
       reconnect(dialogManager, sessionId, false);
+    } else if (type == 'restarting-wait') {
+      _restartReconnectDelayTimer?.cancel();
+      _restartReconnectDelayTimer = null;
+      parent.target?.inputModel.setRelativeMouseMode(false);
+      _cancelPendingMonitorRestore();
+      clearPermissions();
+      dialogManager.dismissAll();
+      dialogManager.showLoading(translate(text), onCancel: closeConnection);
+    } else if (type == 'restarted-success') {
+      msgBoxRestarted(sessionId, type, title, text, dialogManager, reconnect);
     } else if (type == 'wait-remote-accept-nook') {
       showWaitAcceptDialog(sessionId, type, title, text, dialogManager);
     } else if (type == 'on-uac' || type == 'on-foreground-elevated') {

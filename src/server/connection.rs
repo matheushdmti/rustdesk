@@ -323,7 +323,14 @@ pub(super) fn recent_sessions_for_carryover() -> Vec<super::session_carryover::C
 }
 
 #[cfg(windows)]
-pub(super) fn restore_carried_sessions(sessions: Vec<super::session_carryover::CarriedSession>) {
+pub(super) fn restore_carried_sessions(
+    sessions: Vec<super::session_carryover::CarriedSession>,
+    login_grace: Duration,
+) {
+    // A future `last_recv_time` keeps the session within `SESSION_TIMEOUT` for `login_grace` longer.
+    let last_recv_time = Instant::now()
+        .checked_add(login_grace)
+        .unwrap_or_else(Instant::now);
     let mut lock = SESSIONS.lock().unwrap();
     for s in sessions {
         let key = SessionKey {
@@ -332,7 +339,7 @@ pub(super) fn restore_carried_sessions(sessions: Vec<super::session_carryover::C
             session_id: s.session_id,
         };
         lock.entry(key).or_insert_with(|| Session {
-            last_recv_time: Arc::new(Mutex::new(Instant::now())),
+            last_recv_time: Arc::new(Mutex::new(last_recv_time)),
             random_password: s.password,
             tfa: s.tfa,
         });
@@ -4145,6 +4152,8 @@ impl Connection<'_> {
                     Some(misc::Union::RestartRemoteDevice(_)) => {
                         #[cfg(not(any(target_os = "android", target_os = "ios")))]
                         if self.restart {
+                            #[cfg(windows)]
+                            super::session_carryover::save_for_restart();
                             // force_reboot, not work on linux vm and macos 14
                             #[cfg(any(target_os = "linux", target_os = "windows"))]
                             match system_shutdown::force_reboot() {

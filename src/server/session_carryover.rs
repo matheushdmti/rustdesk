@@ -4,16 +4,24 @@
 // service's own config directory, encrypted, just before that process exits on `Data::Close`,
 // and read back once when the next `--server` starts. The data outlives the exit by at most
 // `MAX_AGE_SECS`, the same window a reconnect gets inside one process.
+//
+// A restart requested by an authenticated peer is carried the same way in a separate file, so the
+// `Data::Close` save during shutdown cannot overwrite it, and with a window long enough for a
+// reboot. It does not depend on the user-switch option: the peer asked for this restart.
 
 use base::config::keys;
 use hbb_common::{config::Config, log, password_security};
 use serde_json::{json, Value};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 const FILE_NAME: &str = "session_carryover";
 const ENC_VERSION: &str = "00";
 const MAX_AGE_SECS: u64 = 30;
 const MAX_LEN: usize = 64 * 1024;
+const RESTART_FILE_NAME: &str = "session_carryover_restart";
+const RESTART_MAX_AGE_SECS: u64 = 15 * 60;
+// The peer reconnects only after it sees the device online again, then waits for the countdown.
+const RESTART_LOGIN_GRACE: Duration = Duration::from_secs(120);
 
 pub(super) struct CarriedSession {
     pub(super) peer_id: String,
@@ -50,10 +58,10 @@ fn encode(sessions: &[CarriedSession], time: u64) -> String {
     json!({ "time": time, "sessions": list }).to_string()
 }
 
-fn decode(data: &str, now: u64) -> Option<Vec<CarriedSession>> {
+fn decode(data: &str, now: u64, max_age: u64) -> Option<Vec<CarriedSession>> {
     let v: Value = serde_json::from_str(data).ok()?;
     let time = v["time"].as_u64()?;
-    if time > now || now - time > MAX_AGE_SECS {
+    if time > now || now - time > max_age {
         return None;
     }
     let sessions = v["sessions"]
@@ -76,6 +84,14 @@ pub(crate) fn save() {
     if !enabled() {
         return;
     }
+    write(FILE_NAME);
+}
+
+pub(crate) fn save_for_restart() {
+    write(RESTART_FILE_NAME);
+}
+
+fn write(file_name: &str) {
     let sessions = super::connection::recent_sessions_for_carryover();
     if sessions.is_empty() {
         return;
@@ -87,34 +103,41 @@ pub(crate) fn save() {
         log::error!("Failed to encrypt sessions for carryover, skip saving");
         return;
     }
-    match std::fs::write(Config::path(FILE_NAME), enc) {
+    match std::fs::write(Config::path(file_name), enc) {
         Ok(_) => log::info!("Saved {} recent session(s) for carryover", sessions.len()),
         Err(e) => log::error!("Failed to save sessions for carryover: {}", e),
     }
 }
 
 pub(crate) fn restore() {
-    let path = Config::path(FILE_NAME);
-    let Ok(enc) = std::fs::read_to_string(&path) else {
-        return;
-    };
+    if let Some(sessions) = read(FILE_NAME, MAX_AGE_SECS) {
+        if enabled() {
+            log::info!("Restored {} recent session(s) from carryover", sessions.len());
+            super::connection::restore_carried_sessions(sessions, Duration::ZERO);
+        }
+    }
+    if let Some(sessions) = read(RESTART_FILE_NAME, RESTART_MAX_AGE_SECS) {
+        log::info!("Restored {} recent session(s) after restart", sessions.len());
+        super::connection::restore_carried_sessions(sessions, RESTART_LOGIN_GRACE);
+    }
+}
+
+fn read(file_name: &str, max_age: u64) -> Option<Vec<CarriedSession>> {
+    let path = Config::path(file_name);
+    let enc = std::fs::read_to_string(&path).ok()?;
     if let Err(e) = std::fs::remove_file(&path) {
         log::error!("Failed to remove session carryover file: {}", e);
-    }
-    if !enabled() {
-        return;
     }
     let (data, decrypted, _) = password_security::decrypt_str_or_original(&enc, ENC_VERSION);
     if !decrypted {
         log::error!("Failed to decrypt session carryover file");
-        return;
+        return None;
     }
-    let Some(sessions) = decode(&data, now_secs()) else {
+    let sessions = decode(&data, now_secs(), max_age);
+    if sessions.is_none() {
         log::info!("Session carryover file is expired or invalid, ignored");
-        return;
-    };
-    log::info!("Restored {} recent session(s) from carryover", sessions.len());
-    super::connection::restore_carried_sessions(sessions);
+    }
+    sessions
 }
 
 #[cfg(test)]
@@ -134,7 +157,7 @@ mod tests {
     #[test]
     fn round_trip_within_window() {
         let data = encode(&[sample()], 1_000);
-        let sessions = decode(&data, 1_000 + MAX_AGE_SECS).unwrap();
+        let sessions = decode(&data, 1_000 + MAX_AGE_SECS, MAX_AGE_SECS).unwrap();
         assert_eq!(sessions.len(), 1);
         let s = &sessions[0];
         assert_eq!(s.peer_id, "123456789");
@@ -147,7 +170,15 @@ mod tests {
     #[test]
     fn expired_or_future_data_is_rejected() {
         let data = encode(&[sample()], 1_000);
-        assert!(decode(&data, 1_000 + MAX_AGE_SECS + 1).is_none());
-        assert!(decode(&data, 999).is_none());
+        assert!(decode(&data, 1_000 + MAX_AGE_SECS + 1, MAX_AGE_SECS).is_none());
+        assert!(decode(&data, 999, MAX_AGE_SECS).is_none());
+    }
+
+    #[test]
+    fn restart_data_outlives_the_session_switch_window() {
+        let data = encode(&[sample()], 1_000);
+        let now = 1_000 + 5 * 60;
+        assert!(decode(&data, now, MAX_AGE_SECS).is_none());
+        assert_eq!(decode(&data, now, RESTART_MAX_AGE_SECS).unwrap().len(), 1);
     }
 }
