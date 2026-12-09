@@ -835,5 +835,8 @@ pub static ref T: std::collections::HashMap<&'static str, &'static str> =
         ("unicode-input-tip", "Pārtvert Unicode tekstu, ko nosūta tādi rīki kā KeePassXC Auto-Type. Nepieciešams ievades avots 1."),
         ("Remote terminal access requires an active desktop session", "Lai attālināti piekļūtu terminālim, ir nepieciešama aktīva darbvirsmas sesija"),
         ("Keep remote access when switching Windows users or signing out", ""),
+        ("Waiting for the remote device to come back online", ""),
+        ("Remote device restarted", ""),
+        ("remote-device-restarted-tip", ""),
     ].iter().cloned().collect();
 }

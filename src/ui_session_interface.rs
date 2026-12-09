@@ -1429,6 +1429,17 @@ impl<T: InvokeUiSession> Session<T> {
         self.send(Data::Close);
     }
 
+    pub fn wait_restarted_peer_online(&self) {
+        self.msgbox(
+            "restarting-wait",
+            "Restarting remote device",
+            "Waiting for the remote device to come back online",
+            "",
+        );
+        let session = self.clone();
+        std::thread::spawn(move || wait_peer_back_online(session));
+    }
+
     pub fn continue_insecure_connection(&self, continue_insecure: bool) {
         let data = if continue_insecure {
             Data::ContinueInsecureConnection
@@ -1968,6 +1979,54 @@ impl<T: InvokeUiSession> Session<T> {
             &self.peer_platform(),
         ));
     }
+}
+
+#[tokio::main(flavor = "current_thread")]
+async fn wait_peer_back_online<T: InvokeUiSession>(session: Session<T>) {
+    const POLL_INTERVAL_SECS: f32 = 3.;
+    const MAX_WAIT: TokioDuration = TokioDuration::from_secs(15 * 60);
+    const MAX_QUERY_FAILURES: u32 = 10;
+    // The rendezvous server reports a peer offline only ~30s after its last registration, so a
+    // reboot faster than that is never seen offline.
+    const ASSUME_RESTARTED_AFTER: TokioDuration = TokioDuration::from_secs(90);
+    let id = session.get_id();
+    let started = Instant::now();
+    let mut seen_offline = false;
+    let mut failures = 0;
+    while started.elapsed() < MAX_WAIT && failures < MAX_QUERY_FAILURES {
+        // Only this thread still holds the session once its window is closed.
+        if Arc::strong_count(&session.lc) <= 1 {
+            return;
+        }
+        let mut online = None;
+        crate::client::peer_online::query_online_states(vec![id.clone()], |onlines, _| {
+            online = Some(onlines.contains(&id));
+        })
+        .await;
+        match online {
+            None => failures += 1,
+            Some(false) => seen_offline = true,
+            Some(true) if seen_offline || started.elapsed() >= ASSUME_RESTARTED_AFTER => {
+                log::info!("Restarted remote device is online again");
+                session.msgbox(
+                    "restarted-success",
+                    "Remote device restarted",
+                    "remote-device-restarted-tip",
+                    "",
+                );
+                return;
+            }
+            Some(true) => {}
+        }
+        hbb_common::sleep(POLL_INTERVAL_SECS).await;
+    }
+    log::info!("Stop waiting for the restarted remote device, fall back to reconnecting");
+    session.msgbox(
+        "restarting-show",
+        "Restarting remote device",
+        "Connection in progress. Please wait.",
+        "",
+    );
 }
 
 #[tokio::main(flavor = "current_thread")]
