@@ -18,7 +18,7 @@ void main() {
             extraRows: x);
     expect(size(), kHdmtiPanelSize);
     expect(size(n: 0), kHdmtiPanelSize);
-    expect(size(collapsed: true).height, lessThan(size().height));
+    expect(size(collapsed: true), kHdmtiPanelTabSize);
     expect(size(x: 1).height, greaterThan(size().height));
     expect(size(n: 4), size(n: 9));
     expect(size(side: true).width, kHdmtiPanelSidePageWidth);
@@ -64,13 +64,20 @@ void main() {
 
       await resizeHdmtiPanel(kHdmtiPanelSize);
       await moveHdmtiPanelToCorner();
-      expect(bounds.bottomRight, Offset(1920 - 8 * scale, 1040 - 8 * scale));
+      expect(bounds.bottomRight, Offset(1920 - 12 * scale, 1040 - 12 * scale));
       expect(bounds.size, kHdmtiPanelSize * scale);
 
       // Dragged, then grown: the bottom right corner does not move.
       bounds = bounds.shift(const Offset(-300, -200));
       final corner = bounds.bottomRight;
       await resizeHdmtiPanel(const Size(356, 400));
+      expect(bounds.bottomRight, corner);
+
+      // Collapsed to the edge of the screen, then opened where it was.
+      await resizeHdmtiPanel(kHdmtiPanelTabSize, collapsed: true);
+      expect(bounds.bottomRight, Offset(1920, corner.dy));
+      expect(bounds.size, kHdmtiPanelTabSize * scale);
+      await resizeHdmtiPanel(kHdmtiPanelSize);
       expect(bounds.bottomRight, corner);
 
       // Near the top there is no room above, so it stays inside the screen.

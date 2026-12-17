@@ -1,5 +1,7 @@
 mod artifact;
 mod download;
+#[cfg(target_os = "windows")]
+pub(crate) mod hdmti;
 
 use crate::common::do_check_software_update;
 use artifact::verified_update_artifact_from_release_page_url;
@@ -154,12 +156,14 @@ fn start_auto_update_check() -> Sender<UpdateMsg> {
 
 fn start_auto_update_check_(rx_msg: Receiver<UpdateMsg>) {
     std::thread::sleep(INITIAL_CHECK_DELAY);
+    let mut check_interval = DUR_ONE_DAY;
     if let Err(e) = check_update(false) {
         log::error!("Error checking for updates: {}", e);
+        // The network is often not ready yet, and many computers do not stay on for a day.
+        check_interval = RETRY_INTERVAL;
     }
 
     let mut last_check_time = Instant::now();
-    let mut check_interval = DUR_ONE_DAY;
     loop {
         let recv_res = rx_msg.recv_timeout(check_interval);
         match &recv_res {
@@ -187,6 +191,11 @@ fn start_auto_update_check_(rx_msg: Receiver<UpdateMsg>) {
 }
 
 fn check_update(manually: bool) -> ResultType<()> {
+    // HDMTIDesk has its own releases and must never be replaced by RustDesk.
+    #[cfg(target_os = "windows")]
+    if crate::hdmti::is_locked() {
+        return hdmti::check_update();
+    }
     // On macOS, auto-update is handled by check_update_as_root() in the service process.
     // The shared check_update() path is only used for manual update checks from the GUI.
     #[cfg(target_os = "macos")]

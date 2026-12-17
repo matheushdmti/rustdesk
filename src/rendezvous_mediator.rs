@@ -319,6 +319,7 @@ impl RendezvousMediator {
                 sleep(1.).await;
             }
         }
+        crate::hdmti::ensure_own_id();
         crate::hbbs_http::sync::start();
         #[cfg(target_os = "windows")]
         if crate::platform::is_installed() && crate::is_server() {

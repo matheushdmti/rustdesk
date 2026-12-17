@@ -309,6 +309,9 @@ showCmWindow({bool isStartup = false}) async {
     WindowOptions windowOptions = getHiddenTitleBarWindowOptions(
         size: kConnectionManagerWindowSizeClosedChat, alwaysOnTop: true);
     await windowManager.waitUntilReadyToShow(windowOptions, null);
+    if (isHdmtiCliente) {
+      await prepareHdmtiPanelWindow();
+    }
     bind.mainHideDock();
     await Future.wait([
       windowManager.show(),

@@ -4044,6 +4044,12 @@ bool isUnlockPinDisabled() =>
 
 bool? _isHdmtiCliente;
 
+bool? _isHdmti;
+
+/// Either variant of HDMTIDesk.
+bool get isHdmti => _isHdmti ??= isWindows &&
+    bind.mainGetBuildinOption(key: kOptionHdmtiVariant).isNotEmpty;
+
 /// HDMTIDesk Cliente, the variant installed on customers' computers.
 bool get isHdmtiCliente => _isHdmtiCliente ??= isWindows &&
     bind.mainGetBuildinOption(key: kOptionHdmtiVariant) == 'cliente';

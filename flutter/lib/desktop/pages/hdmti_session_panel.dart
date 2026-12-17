@@ -5,6 +5,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_hbb/consts.dart';
+import 'package:flutter_hbb/desktop/widgets/hdmti_update.dart';
 import 'package:flutter_hbb/desktop/widgets/windows_cm_window_position.dart';
 import 'package:flutter_hbb/models/chat_model.dart';
 import 'package:get/get.dart';
@@ -15,7 +16,7 @@ import '../../common.dart';
 import '../../models/platform_model.dart';
 import '../../models/server_model.dart';
 import '../../models/state_model.dart';
-import 'server_page.dart' show allowRemoteCMModification, checkClickTime;
+import 'server_page.dart' show checkClickTime;
 
 const _kHeaderColor = Color(0xFF1F6FB5);
 const _kToolbarColor = Color(0xFF1A5E9A);
@@ -37,17 +38,14 @@ Size hdmtiPanelSize({
   required int extraRows,
 }) {
   final width = sidePageOpen ? kHdmtiPanelSidePageWidth : kHdmtiPanelSize.width;
-  if (collapsed) {
-    return Size(kHdmtiPanelSize.width, _kHeaderHeight + kHdmtiPanelFrame);
-  }
+  if (collapsed) return kHdmtiPanelTabSize;
   final clients = clientCount.clamp(1, _kMaxVisibleClients);
   return Size(
     width,
     _kHeaderHeight +
         _kToolbarHeight +
         _kRowHeight * (1 + clients + extraRows) +
-        (sidePageOpen ? kHdmtiPanelSidePageHeight : 0) +
-        kHdmtiPanelFrame,
+        (sidePageOpen ? kHdmtiPanelSidePageHeight : 0),
   );
 }
 
@@ -73,13 +71,17 @@ class HdmtiSessionPanel extends StatefulWidget {
 
 class _HdmtiSessionPanelState extends State<HdmtiSessionPanel>
     with WindowListener {
-  final _block = false.obs;
   final _startedAt = <int, DateTime>{};
   final _removing = <int>{};
+
+  /// Permissions the technician turned off, the only ones the technician may turn on again.
+  final _offByTechnician = <String>{};
   late final Timer _timer;
   bool _collapsed = false;
   bool _confirmingEnd = false;
   Size? _appliedSize;
+  String? _notice;
+  Timer? _noticeTimer;
 
   ServerModel get _model => gFFI.serverModel;
 
@@ -87,6 +89,7 @@ class _HdmtiSessionPanelState extends State<HdmtiSessionPanel>
   void initState() {
     super.initState();
     windowManager.addListener(this);
+    watchHdmtiUpdate();
     _timer = Timer.periodic(const Duration(seconds: 1), (_) {
       if (mounted) setState(() {});
     });
@@ -95,6 +98,8 @@ class _HdmtiSessionPanelState extends State<HdmtiSessionPanel>
   @override
   void dispose() {
     _timer.cancel();
+    _noticeTimer?.cancel();
+    stopWatchingHdmtiUpdate();
     windowManager.removeListener(this);
     super.dispose();
   }
@@ -138,12 +143,36 @@ class _HdmtiSessionPanelState extends State<HdmtiSessionPanel>
     }
   }
 
-  void _applySize(Size size) {
+  void _applySize(Size size, bool collapsed) {
     if (_appliedSize == size) return;
     _appliedSize = size;
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) resizeHdmtiPanel(size);
+      if (mounted) resizeHdmtiPanel(size, collapsed: collapsed);
     });
+  }
+
+  /// Shows a short message in place of the session status.
+  void _showNotice(String text) {
+    if (!mounted) return;
+    _noticeTimer?.cancel();
+    _noticeTimer = Timer(const Duration(seconds: 3), () {
+      if (mounted) setState(() => _notice = null);
+    });
+    setState(() => _notice = text);
+  }
+
+  /// For what only the person at this computer may decide. The technician's clicks also reach the
+  /// panel, through the remote session.
+  void _localOnly(Client c, VoidCallback action) {
+    checkClickTime(c.id, () {
+      if (mounted) action();
+    }, onRemoteClick: () => _showNotice('Só o cliente pode fazer isso'));
+  }
+
+  void _collapse() {
+    // A new message opens the chat, and with it the panel.
+    if (gFFI.chatModel.isShowCMSidePage) gFFI.chatModel.toggleCMSidePage();
+    setState(() => _collapsed = true);
   }
 
   bool _hasSidePage(Client c) =>
@@ -161,10 +190,30 @@ class _HdmtiSessionPanelState extends State<HdmtiSessionPanel>
     }
   }
 
-  void _switchPermission(
-      Client c, String name, bool enabled, void Function(bool) update) {
-    bind.cmSwitchPermission(connId: c.id, name: name, enabled: enabled);
-    setState(() => update(enabled));
+  void _switchPermission(Client c, String label, String name, bool enabled,
+      void Function(bool) update) {
+    final key = '${c.id} $name';
+    void apply() {
+      if (!mounted) return;
+      bind.cmSwitchPermission(connId: c.id, name: name, enabled: enabled);
+      setState(() => update(enabled));
+      _showNotice('$label: ${enabled ? 'ligado' : 'desligado'}');
+    }
+
+    checkClickTime(c.id, () {
+      _offByTechnician.remove(key);
+      apply();
+    }, onRemoteClick: () {
+      // Without the keyboard and mouse the technician could not turn them on again.
+      if (!enabled && name != 'keyboard') {
+        _offByTechnician.add(key);
+        apply();
+      } else if (enabled && _offByTechnician.remove(key)) {
+        apply();
+      } else {
+        _showNotice('Só o cliente pode fazer isso');
+      }
+    });
   }
 
   @override
@@ -173,6 +222,7 @@ class _HdmtiSessionPanelState extends State<HdmtiSessionPanel>
         builder: (context, model, chat, _) {
       _trackClients();
       if (model.clients.isEmpty) _confirmingEnd = false;
+      if (chat.isShowCMSidePage) _collapsed = false;
       final client = _selectedClient();
       final extraRows = client == null ? <Widget>[] : _buildExtraRows(client);
       // A request the person must answer is never hidden by the collapsed panel.
@@ -183,20 +233,21 @@ class _HdmtiSessionPanelState extends State<HdmtiSessionPanel>
           chat.isShowCMSidePage &&
           client != null &&
           _hasSidePage(client);
-      _applySize(hdmtiPanelSize(
+      final size = hdmtiPanelSize(
         collapsed: collapsed,
         sidePageOpen: sidePageOpen,
         clientCount: model.clients.length,
         extraRows: extraRows.length,
-      ));
+      );
+      _applySize(size, collapsed);
 
       final controls = ExcludeFocus(
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            _buildHeader(collapsed),
-            if (!collapsed && client != null) ...[
+            _buildHeader(),
+            if (client != null) ...[
               _buildToolbar(client),
               _confirmingEnd ? _buildEndConfirmation() : _buildStatus(client),
               ...extraRows,
@@ -211,7 +262,7 @@ class _HdmtiSessionPanelState extends State<HdmtiSessionPanel>
           children: [
             if (sidePageOpen) Expanded(child: widget.buildSidePage(client)),
             controls,
-            if (!collapsed && client != null)
+            if (client != null)
               sidePageOpen
                   ? SizedBox(
                       height: _kRowHeight *
@@ -221,48 +272,84 @@ class _HdmtiSessionPanelState extends State<HdmtiSessionPanel>
           ],
         ),
       );
-      // Clicks made by the technician must not reach the panel.
-      return allowRemoteCMModification()
-          ? content
-          : buildRemoteBlock(child: content, block: _block, mask: false);
+      // Laid out at its final size while the window is still being resized.
+      return ColoredBox(
+        color: _kHeaderColor,
+        child: ClipRect(
+          child: OverflowBox(
+            alignment: Alignment.bottomRight,
+            minWidth: size.width,
+            maxWidth: size.width,
+            minHeight: size.height,
+            maxHeight: size.height,
+            child: collapsed ? _buildTab() : content,
+          ),
+        ),
+      );
     });
   }
 
-  Widget _buildHeader(bool collapsed) {
-    return GestureDetector(
-      behavior: HitTestBehavior.opaque,
-      onPanStart: (_) => windowManager.startDragging(),
-      child: Container(
-        height: _kHeaderHeight,
-        color: _kHeaderColor,
-        padding: const EdgeInsets.only(left: 12, right: 6),
-        child: Row(children: [
-          Container(
-            width: 33,
-            height: 33,
-            padding: const EdgeInsets.all(5),
-            decoration: BoxDecoration(
-                color: Colors.white, borderRadius: BorderRadius.circular(8)),
-            child: loadIcon(23),
+  // The icon already has its own white rounded background.
+  Widget _buildLogo(double size) =>
+      SizedBox(width: size, height: size, child: loadIcon(size));
+
+  /// The collapsed panel, at the right edge of the screen.
+  Widget _buildTab() {
+    return Material(
+      color: _kHeaderColor,
+      child: Tooltip(
+        message: 'Abrir',
+        child: InkWell(
+          hoverColor: Colors.white.withOpacity(0.12),
+          onTap: () => setState(() => _collapsed = false),
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              _buildLogo(28),
+              const SizedBox(height: 8),
+              const Icon(Icons.chevron_left, color: Colors.white, size: 22),
+            ],
           ),
-          const SizedBox(width: 10),
-          const Expanded(
-            child: Text.rich(
-              TextSpan(children: [
-                TextSpan(
-                    text: 'HDMTI',
-                    style: TextStyle(fontWeight: FontWeight.w700)),
-                TextSpan(text: 'Desk'),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildHeader() {
+    return Material(
+      color: _kHeaderColor,
+      child: SizedBox(
+        height: _kHeaderHeight,
+        child: Row(children: [
+          // Only this part drags, so a click on a button is never taken as a drag.
+          Expanded(
+            child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onPanStart: (_) => windowManager.startDragging(),
+              child: Row(children: [
+                const SizedBox(width: 12),
+                _buildLogo(33),
+                const SizedBox(width: 10),
+                const Expanded(
+                  child: Text.rich(
+                    TextSpan(children: [
+                      TextSpan(
+                          text: 'HDMTI',
+                          style: TextStyle(fontWeight: FontWeight.w700)),
+                      TextSpan(text: 'Desk'),
+                    ]),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(color: Colors.white, fontSize: 19),
+                  ),
+                ),
               ]),
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(color: Colors.white, fontSize: 19),
             ),
           ),
           _iconButton(
-            icon: collapsed ? Icons.expand_less : Icons.expand_more,
-            tooltip: collapsed ? 'Expandir' : 'Recolher',
-            onTap: () => setState(() => _collapsed = !collapsed),
+            icon: Icons.chevron_right,
+            tooltip: 'Recolher',
+            onTap: _collapse,
           ),
           _iconButton(
             icon: Icons.close,
@@ -271,6 +358,7 @@ class _HdmtiSessionPanelState extends State<HdmtiSessionPanel>
                 ? widget.onEndSession()
                 : setState(() => _confirmingEnd = true),
           ),
+          const SizedBox(width: 6),
         ]),
       ),
     );
@@ -282,26 +370,16 @@ class _HdmtiSessionPanelState extends State<HdmtiSessionPanel>
       required VoidCallback onTap}) {
     return Tooltip(
       message: tooltip,
-      child: InkResponse(
-        radius: 16,
-        onTap: () => _guarded(onTap),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(6),
+        hoverColor: Colors.white.withOpacity(0.15),
+        onTap: onTap,
         child: SizedBox(
-            width: 28,
-            height: 28,
-            child: Icon(icon, color: Colors.white, size: 18)),
+            width: 32,
+            height: 32,
+            child: Icon(icon, color: Colors.white, size: 20)),
       ),
     );
-  }
-
-  void _guarded(VoidCallback action) {
-    final client = _selectedClient();
-    if (client == null) {
-      action();
-    } else {
-      checkClickTime(client.id, () {
-        if (mounted) action();
-      });
-    }
   }
 
   Widget _buildToolbar(Client c) {
@@ -317,14 +395,13 @@ class _HdmtiSessionPanelState extends State<HdmtiSessionPanel>
           tooltip: '$label: ${enabled ? 'ligado' : 'desligado'}',
           enabled: enabled,
           onTap: canModify
-              ? () => _switchPermission(c, name, !enabled, update)
+              ? () => _switchPermission(c, label, name, !enabled, update)
               : null,
         );
-    return Container(
-      height: _kToolbarHeight,
+    return Material(
       color: _kToolbarColor,
-      padding: const EdgeInsets.symmetric(horizontal: 8),
       child: Row(children: [
+        const SizedBox(width: 8, height: _kToolbarHeight),
         if (_hasSidePage(c) && type != ClientType.file)
           Stack(children: [
             _shortcut(
@@ -366,7 +443,9 @@ class _HdmtiSessionPanelState extends State<HdmtiSessionPanel>
     return Tooltip(
       message: tooltip,
       child: InkWell(
-        onTap: onTap == null ? null : () => _guarded(onTap),
+        borderRadius: BorderRadius.circular(6),
+        hoverColor: Colors.white.withOpacity(0.15),
+        onTap: onTap,
         child: SizedBox(
           width: 36,
           height: _kToolbarHeight,
@@ -412,12 +491,14 @@ class _HdmtiSessionPanelState extends State<HdmtiSessionPanel>
         tapTargetSize: MaterialTapTargetSize.shrinkWrap,
         textStyle: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
       ),
-      onPressed: () => _guarded(onTap),
+      onPressed: onTap,
       child: Text(text),
     );
   }
 
   Widget _buildStatus(Client c) {
+    final notice = _notice;
+    if (notice != null) return _row(children: [_label(notice)]);
     final start = _startedAt[c.id];
     return _row(children: [
       _label(c.disconnected
@@ -447,6 +528,11 @@ class _HdmtiSessionPanelState extends State<HdmtiSessionPanel>
     ]);
   }
 
+  Future<void> _update() async {
+    _showNotice('Baixando a atualização...');
+    if (!await runHdmtiUpdate()) _showNotice('Não foi possível atualizar');
+  }
+
   /// What the connection manager offers besides permissions, only when it applies.
   List<Widget> _buildExtraRows(Client c) {
     if (c.disconnected) return [];
@@ -459,7 +545,8 @@ class _HdmtiSessionPanelState extends State<HdmtiSessionPanel>
           _action('Recusar', () => bind.cmCloseConnection(connId: c.id),
               color: _kDangerColor),
           if (_model.approveMode != 'password')
-            _action('Aceitar', () => _model.sendLoginResponse(c, true)),
+            _action('Aceitar',
+                () => _localOnly(c, () => _model.sendLoginResponse(c, true))),
         ]),
       ];
     }
@@ -470,8 +557,12 @@ class _HdmtiSessionPanelState extends State<HdmtiSessionPanel>
           _action('Recusar',
               () => bind.cmHandleIncomingVoiceCall(id: c.id, accept: false),
               color: _kDangerColor),
-          _action('Atender',
-              () => bind.cmHandleIncomingVoiceCall(id: c.id, accept: true)),
+          _action(
+              'Atender',
+              () => _localOnly(
+                  c,
+                  () =>
+                      bind.cmHandleIncomingVoiceCall(id: c.id, accept: true))),
         ]),
       if (c.inVoiceCall)
         _row(children: [
@@ -482,10 +573,17 @@ class _HdmtiSessionPanelState extends State<HdmtiSessionPanel>
       if (canElevate)
         _row(children: [
           _label('Permissão de administrador'),
-          _action('Elevar', () {
-            _model.setShowElevation(false);
-            bind.cmElevatePortable(connId: c.id);
-          }),
+          _action(
+              'Elevar',
+              () => _localOnly(c, () {
+                    _model.setShowElevation(false);
+                    bind.cmElevatePortable(connId: c.id);
+                  })),
+        ]),
+      if (hdmtiUpdatePending.value)
+        _row(children: [
+          _label('Atualização pendente'),
+          _action('Atualizar', _update),
         ]),
     ];
   }
@@ -501,7 +599,7 @@ class _HdmtiSessionPanelState extends State<HdmtiSessionPanel>
         final name = c.name.isEmpty ? c.peerId : c.name;
         return InkWell(
           onTap: clients.length > 1
-              ? () => _guarded(() => setState(() => _model.jumpTo(c.id)))
+              ? () => setState(() => _model.jumpTo(c.id))
               : null,
           child: Container(
             color: clients.length > 1 && c.id == selected.id

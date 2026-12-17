@@ -386,9 +386,12 @@ const Size kConnectionManagerWindowSizeOpenChat = Size(700, 490);
 const String kOptionHdmtiVariant = "hdmti-variant";
 
 /// Session panel of HDMTIDesk Cliente, with one connection.
-const double kHdmtiPanelFrame = 10;
-const Size kHdmtiPanelSize = Size(276, 164 + kHdmtiPanelFrame);
-const double kHdmtiPanelSidePageWidth = 356;
+const Size kHdmtiPanelSize = Size(260, 164);
+
+/// What is left of the panel at the screen edge when it is collapsed. Windows does not make a window
+/// narrower than 42 pixels.
+const Size kHdmtiPanelTabSize = Size(44, 84);
+const double kHdmtiPanelSidePageWidth = 340;
 const double kHdmtiPanelSidePageHeight = 320;
 // Tabbar transition duration, now we remove the duration
 const Duration kTabTransitionDuration = Duration.zero;

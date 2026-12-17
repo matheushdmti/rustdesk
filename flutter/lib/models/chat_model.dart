@@ -501,7 +501,10 @@ class ChatModel with ChangeNotifier {
               true) {
         callback();
       }
-    });
+    },
+        onRemoteClick: isHdmtiCliente
+            ? () => showToast('Só o cliente pode escrever aqui')
+            : null);
   }
 
   send(ChatMessage message) {

@@ -3,7 +3,7 @@
 //! One source tree produces two Windows programs, chosen by `HDMTI_VARIANT` at build time:
 //!
 //! * `cliente`: only receives connections, network settings hidden, default permanent password.
-//! * `suporte`: only makes connections.
+//! * `suporte`: makes and receives connections, without a default password.
 //!
 //! In both, the servers and the server key are fixed by the build. Secrets are read from the build
 //! environment (see `docs/HDMTI-BUILD.md`) and must never be written in this file.
@@ -129,7 +129,7 @@ fn hard_settings(variant: Variant, password: Option<(&str, &str)>) -> Vec<(&'sta
             }
             settings
         }
-        Variant::Suporte => vec![("conn-type", "outgoing".to_owned())],
+        Variant::Suporte => vec![],
     }
 }
 
@@ -152,6 +152,22 @@ fn builtin_settings(variant: Variant) -> Vec<(&'static str, &'static str)> {
     }
 }
 
+/// Upstream makes the first id from the network card, below this number.
+const FIRST_RANDOM_ID: u32 = 1 << 29;
+
+fn is_network_card_id(id: &str) -> bool {
+    id.parse::<u32>().map_or(false, |id| id < FIRST_RANDOM_ID)
+}
+
+/// Gives Suporte an id of its own. Both programs can be installed on the same computer, where they
+/// would otherwise register the same id and take it from each other.
+pub fn ensure_own_id() {
+    if variant() == Some(Variant::Suporte) && is_network_card_id(&config::Config::get_id()) {
+        config::Config::set_key_confirmed(false);
+        config::Config::update_id();
+    }
+}
+
 /// Applies the variant. Returns false when the build has none, so the caller goes on as upstream.
 pub fn apply() -> bool {
     let Some(variant) = variant() else {
@@ -162,6 +178,8 @@ pub fn apply() -> bool {
         for (k, v) in server_settings() {
             settings.insert(k.to_owned(), v.to_owned());
         }
+        // Shown as on in the settings; the updates are in `updater::hdmti`.
+        settings.insert(keys::OPTION_ALLOW_AUTO_UPDATE.to_owned(), "Y".to_owned());
         if variant == Variant::Cliente {
             // The person at the computer must always see that someone is connected.
             settings.insert(OPTION_ALLOW_HIDE_CM.to_owned(), "N".to_owned());
@@ -217,9 +235,23 @@ mod tests {
 
     #[test]
     fn connection_direction() {
-        let direction = |variant| hard_settings(variant, None)[0].1.clone();
-        assert_eq!(direction(Variant::Cliente), "incoming");
-        assert_eq!(direction(Variant::Suporte), "outgoing");
+        let direction = |variant| {
+            hard_settings(variant, None)
+                .into_iter()
+                .find(|(k, _)| *k == "conn-type")
+                .map(|(_, v)| v)
+        };
+        assert_eq!(direction(Variant::Cliente).as_deref(), Some("incoming"));
+        assert_eq!(direction(Variant::Suporte), None);
+    }
+
+    #[test]
+    fn only_network_card_ids_are_replaced() {
+        assert!(is_network_card_id("123456789"));
+        assert!(is_network_card_id("536870911"));
+        assert!(!is_network_card_id("1000000000"));
+        assert!(!is_network_card_id("1999999999"));
+        assert!(!is_network_card_id("hdmti_suporte"));
     }
 
     #[test]

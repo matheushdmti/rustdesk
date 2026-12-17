@@ -121,7 +121,7 @@ pub(super) fn verified_update_artifact_from_release_page_url(
     crate::update_metadata::verify_update_metadata(&metadata_bytes, &signature_bytes, requirements)
 }
 
-fn fetch_update_sidecar_bytes(url: &str) -> ResultType<Vec<u8>> {
+pub(super) fn fetch_update_sidecar_bytes(url: &str) -> ResultType<Vec<u8>> {
     let client = create_http_client_with_url_strict(url)?;
     let mut response = client
         .get(url)

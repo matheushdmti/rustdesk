@@ -4,19 +4,23 @@
 #
 # - Actions > HdmtiDesk Windows > Run workflow: builds the chosen branch, files in the run's artifacts.
 # - Push to a branch named build/<anything>: same, for testing a combination of branches.
-# - Push a tag hdmti-v<version>: also publishes a release with the files.
+# - Run workflow with "publicar" on: also makes a draft release. Nothing reaches the installed
+#   programs until a person publishes that draft; then they update themselves within a day.
 name: HdmtiDesk Windows
 
 on:
   workflow_dispatch:
+    inputs:
+      publicar:
+        description: "Criar o rascunho da atualização automática"
+        type: boolean
+        default: false
   push:
     branches:
       - "build/**"
-    tags:
-      - "hdmti-v*"
 
 permissions:
-  contents: write
+  contents: read
 
 env:
   SCITER_RUST_VERSION: "1.75"
@@ -59,6 +63,8 @@ jobs:
       APP_NAME: ${{ matrix.app_name }}
       FILE_NAME: ${{ matrix.file_name }}
       HDMTI_VARIANT: ${{ matrix.variant }}
+      # The installed programs only take a higher number than their own.
+      HDMTI_BUILD: ${{ github.run_number }}
     steps:
       # Anyone can download what a public repository publishes, and the Cliente installer carries the
       # hash of the default password, which is enough to log in. So it only leaves here encrypted.
@@ -67,7 +73,11 @@ jobs:
           HDMTI_SERVER_KEY: ${{ secrets.HDMTI_SERVER_KEY }}
           HDMTI_DEFAULT_PASSWORD: ${{ secrets.HDMTI_DEFAULT_PASSWORD }}
           HDMTI_PACKAGE_PASSWORD: ${{ secrets.HDMTI_PACKAGE_PASSWORD }}
+          HDMTI_UPDATE_SIGNING_KEY: ${{ secrets.HDMTI_UPDATE_SIGNING_KEY }}
+          HDMTI_UPDATE_KEY: ${{ secrets.HDMTI_UPDATE_KEY }}
         run: |
+          if (-not $env:HDMTI_UPDATE_SIGNING_KEY) { throw 'Secret HDMTI_UPDATE_SIGNING_KEY is not set' }
+          if (-not $env:HDMTI_UPDATE_KEY) { throw 'Secret HDMTI_UPDATE_KEY is not set' }
           if (-not $env:HDMTI_SERVER_KEY) { throw 'Secret HDMTI_SERVER_KEY is not set' }
           if ($env:HDMTI_VARIANT -eq 'cliente') {
             if (-not $env:HDMTI_DEFAULT_PASSWORD) { throw 'Secret HDMTI_DEFAULT_PASSWORD is not set' }
@@ -81,6 +91,14 @@ jobs:
         with:
           persist-credentials: false
           submodules: recursive
+
+      - name: Get the public key of the updates
+        shell: bash
+        env:
+          HDMTI_UPDATE_SIGNING_KEY: ${{ secrets.HDMTI_UPDATE_SIGNING_KEY }}
+        run: |
+          key=$(python3 res/hdmti-update.py --public-key)
+          echo "HDMTI_UPDATE_PUBLIC_KEY=$key" >> "$GITHUB_ENV"
 
       - name: Restore bridge files
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
@@ -168,6 +186,7 @@ jobs:
         env:
           HDMTI_SERVER_KEY: ${{ secrets.HDMTI_SERVER_KEY }}
           HDMTI_DEFAULT_PASSWORD: ${{ matrix.variant == 'cliente' && secrets.HDMTI_DEFAULT_PASSWORD || '' }}
+          HDMTI_UPDATE_KEY: ${{ matrix.variant == 'cliente' && secrets.HDMTI_UPDATE_KEY || '' }}
         run: |
           python3 .\build.py --portable --flutter --skip-portable-pack --hwcodec --vram
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -228,6 +247,15 @@ jobs:
           mkdir -p ./output
           mv ./target/release/rustdesk-portable-packer.exe ./output/${{ env.FILE_NAME }}-${{ env.VERSION }}-x64-install.exe
 
+      - name: Make the signed update package
+        shell: bash
+        env:
+          HDMTI_UPDATE_SIGNING_KEY: ${{ secrets.HDMTI_UPDATE_SIGNING_KEY }}
+          HDMTI_UPDATE_KEY: ${{ matrix.variant == 'cliente' && secrets.HDMTI_UPDATE_KEY || '' }}
+        run: |
+          python3 res/hdmti-update.py --exe ./output/*.exe --variant "$HDMTI_VARIANT" \
+            --version "$VERSION" --build "$HDMTI_BUILD" --output ./update
+
       - name: Encrypt the Cliente installer
         if: matrix.variant == 'cliente'
         env:
@@ -246,11 +274,34 @@ jobs:
           path: ./output
           if-no-files-found: error
 
-      - name: Publish release
-        if: startsWith(github.ref, 'refs/tags/hdmti-v')
-        uses: softprops/action-gh-release@de2c0eb89ae2a093876385947365aca7b0e5f844 # v1
+      - name: Upload the update package
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          tag_name: ${{ github.ref_name }}
-          files: |
-            ./output/*.exe
-            ./output/*.7z
+          name: hdmti-update-${{ matrix.variant }}
+          path: ./update
+          if-no-files-found: error
+
+  draft-release:
+    name: Rascunho da atualização
+    needs: build-windows
+    if: inputs.publicar
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: write
+    steps:
+      - name: Download the packages and installers
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          pattern: "{hdmti-update-*,HDMTIDesk-*}"
+          path: ./release
+          merge-multiple: true
+
+      # The tag must be the one in the manifests, see res/hdmti-update.py.
+      - name: Create the draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: hdmti-v${{ env.VERSION }}-${{ github.run_number }}
+        run: |
+          gh release create "$TAG" ./release/* --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --draft --title "HDMTIDesk $VERSION ($GITHUB_RUN_NUMBER)" \
+            --notes "Ao publicar, os programas instalados se atualizam sozinhos em até um dia."

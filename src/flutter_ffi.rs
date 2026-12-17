@@ -2805,6 +2805,24 @@ pub fn main_get_common(key: String) -> String {
         return ui_interface::is_permanent_password_set().to_string();
     } else if key == "local-permanent-password-set" {
         return ui_interface::is_local_permanent_password_set().to_string();
+    } else if key.starts_with("hdmti-update-") {
+        #[cfg(target_os = "windows")]
+        {
+            let result = match key.as_str() {
+                "hdmti-update-pending" => crate::updater::hdmti::is_pending(),
+                "hdmti-update-now" => crate::updater::hdmti::update_now().map(|_| true),
+                _ => Ok(false),
+            };
+            return match result {
+                Ok(v) => v.to_string(),
+                Err(e) => {
+                    log::error!("{key}: {e}");
+                    false.to_string()
+                }
+            };
+        }
+        #[cfg(not(target_os = "windows"))]
+        return false.to_string();
     } else {
         if key.starts_with("download-data-") {
             let id = key.replace("download-data-", "");
@@ -2845,7 +2863,7 @@ pub fn main_get_common_sync(key: String) -> SyncReturn<String> {
     }
     // Metadata verification performs blocking network requests. Keep this key on
     // the asynchronous FFI path to avoid blocking the calling Flutter isolate.
-    if key.starts_with("verified-download-url-") {
+    if key.starts_with("verified-download-url-") || key.starts_with("hdmti-update-") {
         return SyncReturn("error:unsupported".to_owned());
     }
     SyncReturn(main_get_common(key))

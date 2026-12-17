@@ -12,6 +12,7 @@ import 'package:flutter_hbb/consts.dart';
 import 'package:flutter_hbb/desktop/pages/connection_page.dart';
 import 'package:flutter_hbb/desktop/pages/desktop_setting_page.dart';
 import 'package:flutter_hbb/desktop/pages/desktop_tab_page.dart';
+import 'package:flutter_hbb/desktop/widgets/hdmti_update.dart';
 import 'package:flutter_hbb/desktop/widgets/update_progress.dart';
 import 'package:flutter_hbb/models/platform_model.dart';
 import 'package:flutter_hbb/models/server_model.dart';
@@ -428,6 +429,18 @@ class _DesktopHomePageState extends State<DesktopHomePage>
   }
 
   Widget buildHelpCards(String updateUrl) {
+    if (hdmtiUpdatePending.value) {
+      return buildInstallCard(
+          'Atualização pendente',
+          'Há uma nova versão. O Windows pode pedir um administrador para instalar.',
+          'Atualizar', () async {
+        showToast('Baixando a atualização...');
+        // The update closes the program, and a failure must not cost the open sessions.
+        if (!await runHdmtiUpdate()) {
+          showToast('Não foi possível atualizar. Tente de novo.');
+        }
+      });
+    }
     if (isWindows &&
         !bind.isDisableInstallation() &&
         bind.mainIsInstalled() &&
@@ -716,6 +729,7 @@ class _DesktopHomePageState extends State<DesktopHomePage>
   @override
   void initState() {
     super.initState();
+    if (isHdmti) watchHdmtiUpdate();
     _updateTimer = periodic_immediate(const Duration(seconds: 1), () async {
       await gFFI.serverModel.fetchID();
       final error = await bind.mainGetError();
@@ -892,6 +906,7 @@ class _DesktopHomePageState extends State<DesktopHomePage>
     _uniLinksSubscription?.cancel();
     Get.delete<RxBool>(tag: 'stop-service');
     _updateTimer?.cancel();
+    stopWatchingHdmtiUpdate();
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
   }

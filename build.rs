@@ -101,6 +101,9 @@ fn check_hdmti_env() {
         "HDMTI_SERVER_KEY",
         "HDMTI_PASSWORD_HASH",
         "HDMTI_PASSWORD_SALT",
+        "HDMTI_BUILD",
+        "HDMTI_UPDATE_PUBLIC_KEY",
+        "HDMTI_UPDATE_KEY",
     ] {
         println!("cargo:rerun-if-env-changed={name}");
     }
@@ -118,6 +121,13 @@ fn check_hdmti_env() {
     }
     if variant == "cliente" && !(is_set("HDMTI_PASSWORD_HASH") && is_set("HDMTI_PASSWORD_SALT")) {
         panic!("No default password: set HDMTI_DEFAULT_PASSWORD and build with build.py");
+    }
+    // Suporte is published as it is, and whoever has this key can open the Cliente package.
+    if variant == "suporte" && is_set("HDMTI_UPDATE_KEY") {
+        panic!("HDMTI_UPDATE_KEY is only for the 'cliente' variant");
+    }
+    if !is_set("HDMTI_UPDATE_PUBLIC_KEY") || !is_set("HDMTI_BUILD") {
+        println!("cargo:warning=This build will not update itself, see docs/HDMTI-BUILD.md");
     }
 }
 

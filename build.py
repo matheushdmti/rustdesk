@@ -324,7 +324,8 @@ def prepare_hdmti_env():
     """
     password = os.environ.pop('HDMTI_DEFAULT_PASSWORD', '').rstrip('\r\n')
     # A line break pasted with the secret would end up inside the app.
-    for name in ('HDMTI_SERVER_KEY', 'HDMTI_ID_SERVER', 'HDMTI_RELAY_SERVER', 'HDMTI_API_SERVER'):
+    for name in ('HDMTI_SERVER_KEY', 'HDMTI_ID_SERVER', 'HDMTI_RELAY_SERVER', 'HDMTI_API_SERVER',
+                 'HDMTI_UPDATE_PUBLIC_KEY', 'HDMTI_UPDATE_KEY'):
         if name in os.environ:
             os.environ[name] = os.environ[name].strip()
     if os.environ.get('HDMTI_VARIANT') != 'cliente':

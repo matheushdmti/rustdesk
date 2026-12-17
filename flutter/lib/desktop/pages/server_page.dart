@@ -98,6 +98,8 @@ class _DesktopServerPageState extends State<DesktopServerPage>
             backgroundColor: Theme.of(context).colorScheme.background,
             body: ConnectionManager(),
           );
+          // The session panel fills its window, without borders.
+          if (isHdmtiCliente) return body;
           return isLinux
               ? buildVirtualWindowFrame(context, body)
               : workaroundWindowBorder(
@@ -1241,7 +1243,8 @@ class _CmControlPanel extends StatelessWidget {
   }
 }
 
-void checkClickTime(int id, Function() callback) async {
+void checkClickTime(int id, Function() callback,
+    {Function()? onRemoteClick}) async {
   if (allowRemoteCMModification()) {
     callback();
     return;
@@ -1250,7 +1253,11 @@ void checkClickTime(int id, Function() callback) async {
   await bind.cmCheckClickTime(connId: id);
   Timer(const Duration(milliseconds: 120), () async {
     var d = clickCallbackTime - await bind.cmGetClickTime();
-    if (d > 120) callback();
+    if (d > 120) {
+      callback();
+    } else {
+      onRemoteClick?.call();
+    }
   });
 }
 
